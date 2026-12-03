@@ -213,9 +213,14 @@ impl Orchestrator {
             .output()
             .map_err(|e| FastGAError::Other(format!("Failed to run ALNtoPAF: {e}")))?;
 
+        // The caller returns on this error before removing aln_file, so it is kept
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(FastGAError::Other(format!("ALNtoPAF failed: {stderr}")));
+            return Err(FastGAError::Other(format!(
+                "ALNtoPAF failed ({}) on {} (kept): {stderr}",
+                output.status,
+                aln_file.display()
+            )));
         }
 
         Ok(String::from_utf8_lossy(&output.stdout).to_string())

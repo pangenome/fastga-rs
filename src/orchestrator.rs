@@ -424,19 +424,25 @@ impl FastGAOrchestrator {
             .output()
             .map_err(|e| FastGAError::Other(format!("Failed to run ALNtoPAF: {e}")))?;
 
-        // Clean up temp .1aln file
-        let _ = std::fs::remove_file(&temp_aln);
-
+        // Keep the .1aln when ALNtoPAF fails, so the failure can be reproduced
         if !paf_output.status.success() {
             let stderr = String::from_utf8_lossy(&paf_output.stderr);
-            let stdout = String::from_utf8_lossy(&paf_output.stdout);
+            eprintln!(
+                "[FastGA] ALNtoPAF failed ({}); kept {}",
+                paf_output.status,
+                temp_aln.display()
+            );
             return Err(FastGAError::Other(format!(
-                "ALNtoPAF failed with code {:?}\nstdout: {}\nstderr: {}",
-                paf_output.status.code(),
-                stdout,
+                "ALNtoPAF failed ({}) on {} (kept; {} bytes of PAF written before the failure)\nstderr: {}",
+                paf_output.status,
+                temp_aln.display(),
+                paf_output.stdout.len(),
                 stderr
             )));
         }
+        std::fs::remove_file(&temp_aln).map_err(|e| {
+            FastGAError::Other(format!("Failed to remove {}: {e}", temp_aln.display()))
+        })?;
 
         eprintln!(
             "[FastGA] Conversion completed successfully, output size: {} bytes",

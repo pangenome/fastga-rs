@@ -196,13 +196,18 @@ impl AlignmentPipeline {
             .current_dir(working_dir)
             .output()?;
 
-        // Clean up temp .1aln file
-        let _ = std::fs::remove_file(&temp_aln);
-
+        // Keep the .1aln when ALNtoPAF fails, so the failure can be reproduced
         if !paf_cmd.status.success() {
             let stderr = String::from_utf8_lossy(&paf_cmd.stderr);
-            return Err(FastGAError::Other(format!("ALNtoPAF failed: {stderr}")));
+            return Err(FastGAError::Other(format!(
+                "ALNtoPAF failed ({}) on {} (kept): {stderr}",
+                paf_cmd.status,
+                temp_aln.display()
+            )));
         }
+        std::fs::remove_file(&temp_aln).map_err(|e| {
+            FastGAError::Other(format!("Failed to remove {}: {e}", temp_aln.display()))
+        })?;
 
         let paf_output = String::from_utf8_lossy(&paf_cmd.stdout).to_string();
         self.report_progress(
