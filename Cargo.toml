@@ -21,6 +21,7 @@ exclude = [
 
 [dependencies]
 thiserror = "1.0"
+log = "0.4"
 anyhow = "1.0"
 tempfile = "3.8"
 libc = "0.2"

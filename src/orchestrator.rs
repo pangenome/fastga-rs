@@ -18,6 +18,21 @@ fn unique_temp_name() -> String {
     format!("_tmp_{}_{}", std::process::id(), count)
 }
 
+/// GIXmake refuses more than 32 threads ("# of threads can be at most 32, more doesn't help").
+pub const GIXMAKE_MAX_THREADS: usize = 32;
+
+/// Thread count to pass to GIXmake: `requested`, capped at [`GIXMAKE_MAX_THREADS`].
+pub fn gixmake_threads(requested: usize) -> usize {
+    if requested > GIXMAKE_MAX_THREADS {
+        log::info!(
+            "[FastGA] GIXmake supports at most {GIXMAKE_MAX_THREADS} threads; using {GIXMAKE_MAX_THREADS} of {requested}"
+        );
+        GIXMAKE_MAX_THREADS
+    } else {
+        requested
+    }
+}
+
 /// Prepend a directory to the current PATH environment variable.
 fn prepend_to_path(dir: &Path) -> String {
     let dir_str = dir.to_string_lossy();
@@ -271,11 +286,14 @@ impl FastGAOrchestrator {
         // Call GIXmake via system call
         // Note: GIXmake doesn't use -f for frequency, it uses -k for k-mer size (default 40)
         let gixmake_bin = find_binary("GIXmake")?;
+        let threads = gixmake_threads(usize::try_from(self.num_threads).map_err(|_| {
+            FastGAError::Other(format!("Invalid thread count {}", self.num_threads))
+        })?);
 
         eprintln!(
             "[FastGA] Calling GIXmake: {} -T{} -P{} {}",
             gixmake_bin.display(),
-            self.num_threads,
+            threads,
             self.temp_dir,
             gdb_path
         );
@@ -285,7 +303,7 @@ impl FastGAOrchestrator {
         let output = std::process::Command::new(&gixmake_bin)
             .env("TMPDIR", &self.temp_dir)
             .env("PATH", prepend_to_path(&bin_dir))
-            .arg(format!("-T{}", self.num_threads))
+            .arg(format!("-T{threads}"))
             .arg(format!("-P{}", self.temp_dir))
             .arg(gdb_path)
             .output()
@@ -447,4 +465,16 @@ pub fn align_direct(query: &Path, target: &Path, config: crate::Config) -> Resul
     };
 
     orchestrator.align(query, target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gixmake_threads_capped_at_32() {
+        assert_eq!(gixmake_threads(1), 1);
+        assert_eq!(gixmake_threads(32), 32);
+        assert_eq!(gixmake_threads(64), GIXMAKE_MAX_THREADS);
+    }
 }

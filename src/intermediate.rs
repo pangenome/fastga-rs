@@ -126,7 +126,10 @@ impl AlignmentPipeline {
         // Run GIXmake
         self.report_progress("index", "Building k-mer index");
         let output = Command::new(&gixmake)
-            .arg(format!("-T{}", self.config.num_threads))
+            .arg(format!(
+                "-T{}",
+                crate::orchestrator::gixmake_threads(self.config.num_threads)
+            ))
             // Note: GIXmake doesn't use -f in newer versions (uses -k for k-mer size with default 40)
             .arg(gdb_path)
             .output()?;
