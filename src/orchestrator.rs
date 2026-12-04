@@ -18,6 +18,21 @@ fn unique_temp_name() -> String {
     format!("_tmp_{}_{}", std::process::id(), count)
 }
 
+/// GIXmake refuses more than 32 threads ("# of threads can be at most 32, more doesn't help").
+pub const GIXMAKE_MAX_THREADS: usize = 32;
+
+/// Thread count to pass to GIXmake: `requested`, capped at [`GIXMAKE_MAX_THREADS`].
+pub fn gixmake_threads(requested: usize) -> usize {
+    if requested > GIXMAKE_MAX_THREADS {
+        log::info!(
+            "[FastGA] GIXmake supports at most {GIXMAKE_MAX_THREADS} threads; using {GIXMAKE_MAX_THREADS} of {requested}"
+        );
+        GIXMAKE_MAX_THREADS
+    } else {
+        requested
+    }
+}
+
 /// Prepend a directory to the current PATH environment variable.
 fn prepend_to_path(dir: &Path) -> String {
     let dir_str = dir.to_string_lossy();
@@ -271,11 +286,14 @@ impl FastGAOrchestrator {
         // Call GIXmake via system call
         // Note: GIXmake doesn't use -f for frequency, it uses -k for k-mer size (default 40)
         let gixmake_bin = find_binary("GIXmake")?;
+        let threads = gixmake_threads(usize::try_from(self.num_threads).map_err(|_| {
+            FastGAError::Other(format!("Invalid thread count {}", self.num_threads))
+        })?);
 
         eprintln!(
             "[FastGA] Calling GIXmake: {} -T{} -P{} {}",
             gixmake_bin.display(),
-            self.num_threads,
+            threads,
             self.temp_dir,
             gdb_path
         );
@@ -285,7 +303,7 @@ impl FastGAOrchestrator {
         let output = std::process::Command::new(&gixmake_bin)
             .env("TMPDIR", &self.temp_dir)
             .env("PATH", prepend_to_path(&bin_dir))
-            .arg(format!("-T{}", self.num_threads))
+            .arg(format!("-T{threads}"))
             .arg(format!("-P{}", self.temp_dir))
             .arg(gdb_path)
             .output()
@@ -406,19 +424,25 @@ impl FastGAOrchestrator {
             .output()
             .map_err(|e| FastGAError::Other(format!("Failed to run ALNtoPAF: {e}")))?;
 
-        // Clean up temp .1aln file
-        let _ = std::fs::remove_file(&temp_aln);
-
+        // Keep the .1aln when ALNtoPAF fails, so the failure can be reproduced
         if !paf_output.status.success() {
             let stderr = String::from_utf8_lossy(&paf_output.stderr);
-            let stdout = String::from_utf8_lossy(&paf_output.stdout);
+            eprintln!(
+                "[FastGA] ALNtoPAF failed ({}); kept {}",
+                paf_output.status,
+                temp_aln.display()
+            );
             return Err(FastGAError::Other(format!(
-                "ALNtoPAF failed with code {:?}\nstdout: {}\nstderr: {}",
-                paf_output.status.code(),
-                stdout,
+                "ALNtoPAF failed ({}) on {} (kept; {} bytes of PAF written before the failure)\nstderr: {}",
+                paf_output.status,
+                temp_aln.display(),
+                paf_output.stdout.len(),
                 stderr
             )));
         }
+        std::fs::remove_file(&temp_aln).map_err(|e| {
+            FastGAError::Other(format!("Failed to remove {}: {e}", temp_aln.display()))
+        })?;
 
         eprintln!(
             "[FastGA] Conversion completed successfully, output size: {} bytes",
@@ -447,4 +471,16 @@ pub fn align_direct(query: &Path, target: &Path, config: crate::Config) -> Resul
     };
 
     orchestrator.align(query, target)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gixmake_threads_capped_at_32() {
+        assert_eq!(gixmake_threads(1), 1);
+        assert_eq!(gixmake_threads(32), 32);
+        assert_eq!(gixmake_threads(64), GIXMAKE_MAX_THREADS);
+    }
 }
