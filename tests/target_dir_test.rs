@@ -1,4 +1,5 @@
-//! FastGA runs in the query's directory: a target in another directory must still be found.
+//! FastGA runs in the query's directory: a target in another directory must
+//! still be found, and the indices it builds stay out of the input directory.
 use fastga_rs::orchestrator::FastGAOrchestrator;
 use std::path::Path;
 
@@ -46,4 +47,42 @@ fn target_in_another_directory() {
     );
     let aln = orchestrator.align_to_1aln(&query, &target).unwrap();
     assert!(Path::new(&aln).exists(), "no .1aln written");
+}
+
+/// FastGA builds the GDB/GIX of a FASTA in a per-run temp directory: nothing is
+/// written next to the input, only the .1aln stays in the temp dir, and runs
+/// on the same input at once do not clash.
+#[test]
+fn index_in_temp_dir_not_next_to_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let (input, tmp) = (dir.path().join("in"), dir.path().join("tmp"));
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::create_dir_all(&tmp).unwrap();
+    let fa = input.join("a.fa");
+    let seq = random_seq(20_000, 11);
+    std::fs::write(&fa, format!(">s1\n{seq}\n>s2\n{seq}\n")).unwrap();
+    let orchestrator = FastGAOrchestrator {
+        temp_dir: tmp.to_string_lossy().into_owned(),
+        ..FastGAOrchestrator::new()
+    };
+    let pafs: Vec<Vec<u8>> = std::thread::scope(|s| {
+        let runs: Vec<_> = (0..2)
+            .map(|_| s.spawn(|| orchestrator.align_with_existing_indices(&fa, &fa).unwrap()))
+            .collect();
+        runs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert!(!pafs[0].is_empty(), "no alignments");
+    assert_eq!(pafs[0], pafs[1], "concurrent runs differ");
+    let aln = orchestrator.align_to_1aln(&fa, &fa).unwrap();
+    let ls = |d: &Path| {
+        let mut v: Vec<String> = std::fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(ls(&input), ["a.fa"]);
+    let aln_name = Path::new(&aln).file_name().unwrap().to_string_lossy();
+    assert_eq!(ls(&tmp), [aln_name.as_ref()]);
 }
