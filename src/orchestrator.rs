@@ -133,7 +133,10 @@ impl FastGAOrchestrator {
     }
 
     /// Align and return .1aln file path directly (NO PAF conversion)
-    /// This is the native FastGA output format - most efficient for chaining operations
+    /// This is the native FastGA output format - most efficient for chaining operations.
+    /// The .1aln is written in `temp_dir`. FastGA's temporary files, and the .1gdb/.gix
+    /// it builds for a FASTA without an index next to it, go in a per-run directory in
+    /// `temp_dir` that is removed when FastGA ends, also on failure.
     pub fn align_to_1aln(&self, query_path: &Path, target_path: &Path) -> Result<String> {
         eprintln!(
             "[FastGA] run_alignment: Aligning {} vs {}",
@@ -144,7 +147,7 @@ impl FastGAOrchestrator {
         // Call FastGA binary via system call
         let fastga_bin = find_binary("FastGA")?;
 
-        // Set working directory to where the input files are and use relative paths
+        // FastGA runs in the query's directory: the .1aln refers to the inputs from there
         let working_dir = crate::input_dir(query_path);
 
         let query_filename = query_path
@@ -152,9 +155,20 @@ impl FastGAOrchestrator {
             .ok_or_else(|| FastGAError::Other("Cannot determine query filename".to_string()))?;
         let target_filename = target_arg(query_path, target_path)?;
 
-        // Create temporary .1aln file with unique name (PID + counter)
-        let temp_aln = working_dir.join(format!("{}.1aln", unique_temp_name()));
-        let temp_aln_rel = temp_aln.file_name().unwrap();
+        let temp_dir = std::fs::canonicalize(&self.temp_dir).map_err(|e| {
+            FastGAError::Other(format!("Cannot resolve temp dir {}: {e}", self.temp_dir))
+        })?;
+        let run_dir = tempfile::Builder::new()
+            .prefix(".fastga-run-")
+            .tempdir_in(&temp_dir)
+            .map_err(|e| {
+                FastGAError::Other(format!(
+                    "Cannot create a run directory in {}: {e}",
+                    temp_dir.display()
+                ))
+            })?;
+        // Unique name (PID + counter)
+        let temp_aln = temp_dir.join(format!("{}.1aln", unique_temp_name()));
 
         // Get binary directory so FastGA's internal system() calls can find GIXmake etc.
         let bin_dir = get_binary_dir().map_err(|e| FastGAError::Other(e.to_string()))?;
@@ -162,11 +176,12 @@ impl FastGAOrchestrator {
 
         // Build command first so we can log actual args
         let mut cmd = std::process::Command::new(&fastga_bin);
-        // Set TMPDIR for ONEcode's internal temp files (OneTextSchema, etc.)
-        cmd.env("TMPDIR", &self.temp_dir);
+        // TMPDIR for ONEcode's internal temp files (OneTextSchema, etc.)
+        cmd.env("TMPDIR", run_dir.path());
         // Set PATH so FastGA can find GIXmake, FAtoGDB via system() calls
         cmd.env("PATH", &path_with_bin);
-        cmd.arg(format!("-1:{}", temp_aln_rel.to_string_lossy()))
+        cmd.arg(format!("-1:{}", temp_aln.display()))
+            .arg(format!("-P{}", run_dir.path().display()))
             .arg(format!("-T{}", self.num_threads));
 
         // Add -f for adaptive seed cutoff (FastGA default is 10)
@@ -194,11 +209,10 @@ impl FastGAOrchestrator {
             .map(|s| s.to_string_lossy().to_string())
             .collect();
         eprintln!(
-            "[FastGA] Calling FastGA: {} {} (in dir: {}, TMPDIR={})",
+            "[FastGA] Calling FastGA: {} {} (in dir: {})",
             fastga_bin.display(),
             args_str.join(" "),
-            working_dir.display(),
-            self.temp_dir
+            working_dir.display()
         );
 
         let output = cmd
@@ -341,89 +355,8 @@ impl FastGAOrchestrator {
 
     /// Run the actual alignment algorithm using FastGA binary
     fn run_alignment(&self, query_path: &Path, target_path: &Path) -> Result<Vec<u8>> {
-        eprintln!(
-            "[FastGA] run_alignment: Aligning {} vs {}",
-            query_path.display(),
-            target_path.display()
-        );
-
-        // Call FastGA binary via system call
-        let fastga_bin = find_binary("FastGA")?;
         let alnto_paf_bin = find_binary("ALNtoPAF")?;
-
-        // Get binary directory so FastGA's internal system() calls can find GIXmake etc.
-        let bin_dir = get_binary_dir().map_err(|e| FastGAError::Other(e.to_string()))?;
-        let path_with_bin = prepend_to_path(&bin_dir);
-
-        // Set working directory to where the input files are and use relative paths
-        let working_dir = crate::input_dir(query_path);
-
-        let query_filename = query_path
-            .file_name()
-            .ok_or_else(|| FastGAError::Other("Cannot determine query filename".to_string()))?;
-        let target_filename = target_arg(query_path, target_path)?;
-
-        // Create temporary .1aln file with unique name (PID + counter)
-        let temp_aln = working_dir.join(format!("{}.1aln", unique_temp_name()));
-        let temp_aln_rel = temp_aln.file_name().unwrap();
-
-        // Build command first so we can log actual args
-        let mut cmd = std::process::Command::new(&fastga_bin);
-        // Set TMPDIR for ONEcode's internal temp files (OneTextSchema, etc.)
-        cmd.env("TMPDIR", &self.temp_dir);
-        // Set PATH so FastGA can find GIXmake, FAtoGDB via system() calls
-        cmd.env("PATH", &path_with_bin);
-        cmd.arg(format!("-1:{}", temp_aln_rel.to_string_lossy()))
-            .arg(format!("-T{}", self.num_threads));
-
-        // Add -f for adaptive seed cutoff (FastGA default is 10)
-        if self.kmer_freq != 10 {
-            cmd.arg(format!("-f{}", self.kmer_freq));
-        }
-
-        // Only add -l if it's > 0 (FastGA's default is 0 anyway)
-        if self.min_length > 0 {
-            cmd.arg(format!("-l{}", self.min_length));
-        }
-
-        // Only add -i if it's > 0.0 (let FastGA use its default otherwise)
-        if self.min_identity > 0.0 {
-            cmd.arg(format!("-i{:.2}", self.min_identity));
-        }
-
-        cmd.arg(query_filename)
-            .arg(target_filename)
-            .current_dir(working_dir);
-
-        // Log the actual command being executed
-        let args_str: Vec<String> = cmd
-            .get_args()
-            .map(|s| s.to_string_lossy().to_string())
-            .collect();
-        eprintln!(
-            "[FastGA] Calling FastGA: {} {} (in dir: {}, TMPDIR={})",
-            fastga_bin.display(),
-            args_str.join(" "),
-            working_dir.display(),
-            self.temp_dir
-        );
-
-        let output = cmd
-            .output()
-            .map_err(|e| FastGAError::Other(format!("Failed to run FastGA: {e}")))?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            // Clean up temp file
-            let _ = std::fs::remove_file(&temp_aln);
-            return Err(FastGAError::Other(format!(
-                "FastGA failed with code {:?}\nstdout: {}\nstderr: {}",
-                output.status.code(),
-                stdout,
-                stderr
-            )));
-        }
+        let temp_aln = self.align_to_1aln(query_path, target_path)?;
 
         eprintln!("[FastGA] FastGA completed, converting .1aln to PAF");
 
@@ -432,8 +365,7 @@ impl FastGAOrchestrator {
         let paf_output = std::process::Command::new(&alnto_paf_bin)
             .env("TMPDIR", &self.temp_dir)
             .arg("-x")
-            .arg(temp_aln_rel)
-            .current_dir(working_dir)
+            .arg(&temp_aln)
             .output()
             .map_err(|e| FastGAError::Other(format!("Failed to run ALNtoPAF: {e}")))?;
 
@@ -441,21 +373,18 @@ impl FastGAOrchestrator {
         if !paf_output.status.success() {
             let stderr = String::from_utf8_lossy(&paf_output.stderr);
             eprintln!(
-                "[FastGA] ALNtoPAF failed ({}); kept {}",
-                paf_output.status,
-                temp_aln.display()
+                "[FastGA] ALNtoPAF failed ({}); kept {temp_aln}",
+                paf_output.status
             );
             return Err(FastGAError::Other(format!(
-                "ALNtoPAF failed ({}) on {} (kept; {} bytes of PAF written before the failure)\nstderr: {}",
+                "ALNtoPAF failed ({}) on {temp_aln} (kept; {} bytes of PAF written before the failure)\nstderr: {}",
                 paf_output.status,
-                temp_aln.display(),
                 paf_output.stdout.len(),
                 stderr
             )));
         }
-        std::fs::remove_file(&temp_aln).map_err(|e| {
-            FastGAError::Other(format!("Failed to remove {}: {e}", temp_aln.display()))
-        })?;
+        std::fs::remove_file(&temp_aln)
+            .map_err(|e| FastGAError::Other(format!("Failed to remove {temp_aln}: {e}")))?;
 
         eprintln!(
             "[FastGA] Conversion completed successfully, output size: {} bytes",
