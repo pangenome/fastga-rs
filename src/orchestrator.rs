@@ -6,7 +6,7 @@
 use crate::binary_finder::{find_binary, get_binary_dir};
 use crate::error::{FastGAError, Result};
 use std::os::raw::{c_char, c_int};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Global counter for generating unique temp file names
@@ -20,6 +20,23 @@ fn unique_temp_name() -> String {
 
 /// GIXmake refuses more than 32 threads ("# of threads can be at most 32, more doesn't help").
 pub const GIXMAKE_MAX_THREADS: usize = 32;
+
+/// FastGA runs in the query's directory: name the target there by its file
+/// name, or by its absolute path when it is in another directory.
+fn target_arg(query_path: &Path, target_path: &Path) -> Result<PathBuf> {
+    let name = target_path
+        .file_name()
+        .ok_or_else(|| FastGAError::Other("Cannot determine target filename".to_string()))?;
+    if crate::input_dir(target_path) == crate::input_dir(query_path) {
+        return Ok(PathBuf::from(name));
+    }
+    std::fs::canonicalize(target_path).map_err(|e| {
+        FastGAError::Other(format!(
+            "Cannot resolve target {}: {e}",
+            target_path.display()
+        ))
+    })
+}
 
 /// Thread count to pass to GIXmake: `requested`, capped at [`GIXMAKE_MAX_THREADS`].
 pub fn gixmake_threads(requested: usize) -> usize {
@@ -133,9 +150,7 @@ impl FastGAOrchestrator {
         let query_filename = query_path
             .file_name()
             .ok_or_else(|| FastGAError::Other("Cannot determine query filename".to_string()))?;
-        let target_filename = target_path
-            .file_name()
-            .ok_or_else(|| FastGAError::Other("Cannot determine target filename".to_string()))?;
+        let target_filename = target_arg(query_path, target_path)?;
 
         // Create temporary .1aln file with unique name (PID + counter)
         let temp_aln = working_dir.join(format!("{}.1aln", unique_temp_name()));
@@ -346,9 +361,7 @@ impl FastGAOrchestrator {
         let query_filename = query_path
             .file_name()
             .ok_or_else(|| FastGAError::Other("Cannot determine query filename".to_string()))?;
-        let target_filename = target_path
-            .file_name()
-            .ok_or_else(|| FastGAError::Other("Cannot determine target filename".to_string()))?;
+        let target_filename = target_arg(query_path, target_path)?;
 
         // Create temporary .1aln file with unique name (PID + counter)
         let temp_aln = working_dir.join(format!("{}.1aln", unique_temp_name()));
