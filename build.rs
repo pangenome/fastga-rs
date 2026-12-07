@@ -19,14 +19,12 @@ fn main() {
     // that every Rust user of ONElib links. The FastGA utilities built by make
     // below are separate programs with their own copy.
 
-    // Build our wrapper functions
+    // Build our wrapper functions. GDB.c and gene_core.c are compiled once, in
+    // fastga_common, and alncode.c once, in fastga_main.
     let deps_dir = manifest_dir.join("deps");
     cc::Build::new()
         .file(deps_dir.join("rust_wrappers.c"))
         .file(deps_dir.join("rust_onelib.c"))
-        .file(fastga_dir.join("GDB.c"))
-        .file(fastga_dir.join("gene_core.c"))
-        .file(fastga_dir.join("alncode.c"))
         .include(&fastga_dir)
         .include(&manifest_dir)
         .flag("-O3")
