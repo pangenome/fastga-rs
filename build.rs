@@ -15,6 +15,10 @@ fn main() {
 
     println!("cargo:warning=Building FastGA...");
 
+    // ONElib.c is not compiled here: the onecode crate compiles the one copy
+    // that every Rust user of ONElib links. The FastGA utilities built by make
+    // below are separate programs with their own copy.
+
     // Build our wrapper functions
     let deps_dir = manifest_dir.join("deps");
     cc::Build::new()
@@ -22,7 +26,6 @@ fn main() {
         .file(deps_dir.join("rust_onelib.c"))
         .file(fastga_dir.join("GDB.c"))
         .file(fastga_dir.join("gene_core.c"))
-        .file(fastga_dir.join("ONElib.c"))
         .file(fastga_dir.join("alncode.c"))
         .include(&fastga_dir)
         .include(&manifest_dir)
@@ -75,7 +78,6 @@ fn main() {
         .file(fastga_dir.join("GDB.c"))
         .file(fastga_dir.join("gene_core.c"))
         .file(fastga_dir.join("libfastk.c"))
-        .file(fastga_dir.join("ONElib.c"))
         .file(fastga_dir.join("hash.c"))
         .file(fastga_dir.join("select.c"))
         .include(&fastga_dir)
