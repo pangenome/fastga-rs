@@ -86,3 +86,27 @@ fn index_in_temp_dir_not_next_to_input() {
     let aln_name = Path::new(&aln).file_name().unwrap().to_string_lossy();
     assert_eq!(ls(&tmp), [aln_name.as_ref()]);
 }
+
+/// With haplotype_seeds and the same file as query and target, FastGA gets the
+/// file once (self mode): no sequence is aligned to itself.
+#[test]
+fn haplotype_seeds_same_file_runs_self_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let fa = dir.path().join("a.fa");
+    let (s1, s2) = (random_seq(20_000, 3), random_seq(20_000, 5));
+    std::fs::write(&fa, format!(">s1\n{s1}\n>s2\n{s2}\n")).unwrap();
+    let self_hits = |haplotype_seeds| {
+        let orchestrator = FastGAOrchestrator {
+            temp_dir: dir.path().to_string_lossy().into_owned(),
+            haplotype_seeds,
+            ..FastGAOrchestrator::new()
+        };
+        let paf = orchestrator.align_with_existing_indices(&fa, &fa).unwrap();
+        let paf = String::from_utf8(paf).unwrap();
+        paf.lines()
+            .filter(|l| l.split('\t').next() == l.split('\t').nth(5))
+            .count()
+    };
+    assert_eq!(self_hits(false), 2, "file given twice: self alignments");
+    assert_eq!(self_hits(true), 0, "file given once: no self alignments");
+}
