@@ -38,6 +38,11 @@ fn target_arg(query_path: &Path, target_path: &Path) -> Result<PathBuf> {
     })
 }
 
+fn canonical(path: &Path) -> Result<PathBuf> {
+    std::fs::canonicalize(path)
+        .map_err(|e| FastGAError::Other(format!("Cannot resolve {}: {e}", path.display())))
+}
+
 /// Thread count to pass to GIXmake: `requested`, capped at [`GIXMAKE_MAX_THREADS`].
 pub fn gixmake_threads(requested: usize) -> usize {
     if requested > GIXMAKE_MAX_THREADS {
@@ -73,6 +78,9 @@ pub struct FastGAOrchestrator {
     pub min_identity: f64,
     pub kmer_freq: i32,
     pub temp_dir: String,
+    /// FastGA -H: choose seeds per target haplotype (PanSN SAMPLE#HAP#). With the same query
+    /// and target file, also run FastGA's self mode (the file given once).
+    pub haplotype_seeds: bool,
 }
 
 impl Default for FastGAOrchestrator {
@@ -89,6 +97,7 @@ impl FastGAOrchestrator {
             min_identity: 0.7,
             kmer_freq: 10,
             temp_dir: std::env::var("TMPDIR").unwrap_or_else(|_| ".".to_string()),
+            haplotype_seeds: false,
         }
     }
 
@@ -154,6 +163,9 @@ impl FastGAOrchestrator {
             .file_name()
             .ok_or_else(|| FastGAError::Other("Cannot determine query filename".to_string()))?;
         let target_filename = target_arg(query_path, target_path)?;
+        // One genome argument runs FastGA's self mode (FastGA.c: SELF = (argc == 2)). Given
+        // twice, every query k-mer also matches its own copy in the target.
+        let same = self.haplotype_seeds && canonical(query_path)? == canonical(target_path)?;
 
         let temp_dir = std::fs::canonicalize(&self.temp_dir).map_err(|e| {
             FastGAError::Other(format!("Cannot resolve temp dir {}: {e}", self.temp_dir))
@@ -183,6 +195,9 @@ impl FastGAOrchestrator {
         cmd.arg(format!("-1:{}", temp_aln.display()))
             .arg(format!("-P{}", run_dir.path().display()))
             .arg(format!("-T{}", self.num_threads));
+        if self.haplotype_seeds {
+            cmd.arg("-H");
+        }
 
         // Add -f for adaptive seed cutoff (FastGA default is 10)
         if self.kmer_freq != 10 {
@@ -199,9 +214,10 @@ impl FastGAOrchestrator {
             cmd.arg(format!("-i{:.2}", self.min_identity));
         }
 
-        cmd.arg(query_filename)
-            .arg(target_filename)
-            .current_dir(working_dir);
+        cmd.arg(query_filename).current_dir(working_dir);
+        if !same {
+            cmd.arg(target_filename);
+        }
 
         // Log the actual command being executed
         let args_str: Vec<String> = cmd
@@ -410,6 +426,7 @@ pub fn align_direct(query: &Path, target: &Path, config: crate::Config) -> Resul
         min_identity: config.min_identity.unwrap_or(0.7),
         kmer_freq: 10,
         temp_dir: std::env::var("TMPDIR").unwrap_or_else(|_| ".".to_string()),
+        haplotype_seeds: false,
     };
 
     orchestrator.align(query, target)
