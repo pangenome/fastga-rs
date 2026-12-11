@@ -110,3 +110,17 @@ fn haplotype_seeds_same_file_runs_self_mode() {
     assert_eq!(self_hits(false), 2, "file given twice: self alignments");
     assert_eq!(self_hits(true), 0, "file given once: no self alignments");
 }
+
+/// A sequence shorter than a k-mer (fewer k-mers than GIXmake parts) aligns
+/// without error: GIXmake used to write past its k-mer split vector and crash.
+#[test]
+fn sequence_shorter_than_a_kmer() {
+    let dir = tempfile::tempdir().unwrap();
+    let fa = dir.path().join("short.fa");
+    std::fs::write(&fa, ">c\nCCATCACCCC\n").unwrap();
+    let orchestrator = FastGAOrchestrator {
+        temp_dir: dir.path().to_string_lossy().into_owned(),
+        ..FastGAOrchestrator::new()
+    };
+    orchestrator.align_with_existing_indices(&fa, &fa).unwrap();
+}
