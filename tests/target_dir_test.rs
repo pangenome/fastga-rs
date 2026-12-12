@@ -124,3 +124,37 @@ fn sequence_shorter_than_a_kmer() {
     };
     orchestrator.align_with_existing_indices(&fa, &fa).unwrap();
 }
+
+/// S288C chrV:443,001-444,000 (R64): in self mode it yields an empty local alignment.
+const S288C_CHRV_443K: &str = concat!(
+    "AGTACTGCTGCTACTAGTGTGCTGTCATACTActaatatattatcatatacaATATAAGAAGATGTCataaacattgaaa",
+    "ataGTCATCAAATCtaatggaagctgaaattCAAGGgttgataatgtaataaaataaagaatgACAAAGTataaaaggaa",
+    "gaagataGAGTAACATTATTATGTAGAGCTATCAATTCGCTTTTTGTAGATTCCTATTTTTTCTCGAGGAGAATTGCAGC",
+    "ATATTCGTTCCACGTAATATTGCGGCCTTTAACAACAATGTaattccaacaattatctTAAAATTTGtctatatttttaa",
+    "aaaagtaTGAACAATTACCAACATGTGGTACATATTGGAGGCCCGCAAAGCTGAGTTGGCATTCATTCATTCTTTAAGTT",
+    "GAacaaaaagacaaaaagattttcaaaaaaaatatggtCTCTAGCGGGATCGAACCGCTGATCCCCGCGTTATTAGCACG",
+    "GTGCCTTAACCAACTGGGCCAAGAGACCaaattttaatgaaatACTTTTACTGGAAAGAAGGTAACAAACCATGGAAGAT",
+    "GCTTTTCTACCACCCATGAAAGTCTGAgatttttattaatgatgttggaataaaaatcaactatcatcttgagaaatggg",
+    "tgaataattagataattgttgggattccattgttgataaaggctataatattaggtatacagaatatactagaagttctc",
+    "ctcgaggatataggaatcctcaaaatggaatctatatttctacatactaatattacgattattcctcattccgttttata",
+    "tgtttatattcattgatcctattacattatcaatccttgcgtttcagcttccactaatttagatgactatttctcatcat",
+    "ttgcgtcatcttctaacaccgtatatgataatatactagtaatgtaaatactagttagtagatgatagttgatttctatt",
+    "ccaacataccacccataatgtaatagatctaatgaatcca",
+);
+
+/// Self mode with min_length below 51 aligns without error: FastGA kept an empty local
+/// alignment and failed to write its 0-byte trace ("Cannot write overlap gather file").
+#[test]
+fn min_length_below_51_in_self_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let fa = dir.path().join("a.fa");
+    std::fs::write(&fa, format!(">A#0#c\n{S288C_CHRV_443K}\n")).unwrap();
+    let orchestrator = FastGAOrchestrator {
+        temp_dir: dir.path().to_string_lossy().into_owned(),
+        haplotype_seeds: true,
+        min_length: 1,
+        num_threads: 1,
+        ..FastGAOrchestrator::new()
+    };
+    orchestrator.align_with_existing_indices(&fa, &fa).unwrap();
+}
