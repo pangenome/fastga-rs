@@ -27,7 +27,7 @@ tempfile = "3.8"
 libc = "0.2"
 num_cpus = "1.16"
 nix = { version = "0.27", features = ["fs", "process"] }
-onecode = { git = "https://github.com/pangenome/onecode-rs", rev = "2ffccd5cc252b7f90e944685ce640da500fddd7f" }
+onecode = { git = "https://github.com/pangenome/onecode-rs", rev = "2ddd58320889e30d9a4fd9c0623af01cf165dd5b" }
 
 [build-dependencies]
 cc = "1.0"
