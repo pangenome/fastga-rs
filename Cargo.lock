@@ -141,7 +141,7 @@ checksum = "42f5e15c9953c5e4ccceeb2e7382a716482c34515315f7b03532b8b4e8393d2d"
 [[package]]
 name = "onecode"
 version = "0.1.0"
-source = "git+https://github.com/pangenome/onecode-rs?rev=e535096d12704e55487be51eacf2ec4e20289d85#e535096d12704e55487be51eacf2ec4e20289d85"
+source = "git+https://github.com/pangenome/onecode-rs?rev=2ddd58320889e30d9a4fd9c0623af01cf165dd5b#2ddd58320889e30d9a4fd9c0623af01cf165dd5b"
 dependencies = [
  "cc",
  "libc",
